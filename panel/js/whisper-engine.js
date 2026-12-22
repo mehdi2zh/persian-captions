@@ -1,0 +1,240 @@
+/**
+ * whisper-engine.js — موتور ترنسکریپشن محلی (الگو: Raunen / SubtitlePilot)
+ *
+ * معماری: باینری whisper.cpp داخل پوشه panel/tools + مدل‌های ggml
+ * در %LOCALAPPDATA%\PersianCaptions\models — بدون Python، بدون سرور، بدون وابستگی!
+ *
+ * مدل‌ها از چند منبع با فال‌بک دانلود می‌شوند (مثل Raunen):
+ *   1. GitHub Releases ریپوی پروژه (در دسترس‌ترین برای ایران)
+ *   2. hf-mirror.com (آینه HuggingFace)
+ *   3. HuggingFace مستقیم
+ *   4. ModelScope (آینه چینی — برای شبکه‌های فیلترشده)
+ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const https = require('https');
+const http = require('http');
+const { spawn } = require('child_process');
+
+// ---------- مسیرها ----------
+// باینری whisper داخل پنل است (همراه پلاگین می‌آید — نیاز به دانلود نیست)
+const TOOLS_DIR = path.join(__dirname, '..', 'tools');
+const WHISPER_CLI = path.join(TOOLS_DIR, 'whisper-cli.exe');
+
+// مدل‌ها و فایل‌های موقت — بیرون از پوشه پلاگین، تا با به‌روزرسانی پاک نشوند
+function rootDir() {
+  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(base, 'PersianCaptions');
+}
+const paths = {
+  root: rootDir,
+  models: () => path.join(rootDir(), 'models'),
+  work: () => path.join(rootDir(), 'work')
+};
+
+function ensureDirs() {
+  fs.mkdirSync(paths.models(), { recursive: true });
+  fs.mkdirSync(paths.work(), { recursive: true });
+}
+
+// ---------- فهرست مدل‌ها ----------
+const MODELS = [
+  { id: 'tiny',                 mb: 75,  label: 'Tiny (سبک‌ترین)' },
+  { id: 'base',                 mb: 142, label: 'Base (پیش‌نویس)' },
+  { id: 'small-q8_0',           mb: 250, label: 'Small q8_0 (پیش‌فرض — تعادل عالی)' },
+  { id: 'small',                mb: 466, label: 'Small (کامل)' },
+  { id: 'large-v3-turbo-q5_0',  mb: 574, label: 'Large v3 Turbo q5_0 (بهترین فارسی)' }
+];
+const DEFAULT_MODEL = 'small-q8_0';
+
+function modelFileName(id) { return 'ggml-' + id + '.bin'; }
+function modelPath(id) { return path.join(paths.models(), modelFileName(id)); }
+
+function modelInstalled(id) {
+  try { return fs.statSync(modelPath(id)).size > 10 * 1024 * 1024; }
+  catch (e) { return false; }
+}
+
+function findInstalledModel(preferred) {
+  if (preferred && modelInstalled(preferred)) return preferred;
+  for (const m of MODELS) { if (modelInstalled(m.id)) return m.id; }
+  return null;
+}
+
+// ---------- دانلود مدل (چندمنبعه با فال‌بک) ----------
+function sourcesFor(fileName) {
+  return [
+    { label: 'GitHub', url: 'https://github.com/mehdi2zh/persian-captions/releases/download/models/' + fileName },
+    { label: 'hf-mirror', url: 'https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/' + fileName },
+    { label: 'HuggingFace', url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/' + fileName },
+    { label: 'ModelScope', url: 'https://www.modelscope.cn/models/iceCream2025/whisper.cpp/resolve/master/' + fileName }
+  ];
+}
+
+/** GET ساده با دنبال‌کردن ریدایرکت (حداکثر ۵ پرش) */
+function httpGet(url, redirectsLeft) {
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith('https') ? https : http;
+    const req = mod.get(url, { timeout: 30000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        resolve(httpGet(res.headers.location, redirectsLeft - 1));
+        return;
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) {
+        res.resume();
+        reject(new Error('HTTP ' + res.statusCode));
+        return;
+      }
+      resolve(res);
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(new Error('timeout')); });
+  });
+}
+
+/**
+ * دانلود مدل با فال‌بک بین منابع + نمایش پیشرفت.
+ * onProgress({source, received, total, fraction})
+ */
+async function downloadModel(id, onProgress) {
+  const model = MODELS.find((m) => m.id === id);
+  if (!model) throw new Error('مدل ناشناخته: ' + id);
+  ensureDirs();
+
+  const fileName = modelFileName(id);
+  const dest = modelPath(id);
+  const part = dest + '.part';
+  const failures = [];
+
+  for (const source of sourcesFor(fileName)) {
+    try {
+      if (onProgress) onProgress({ source: source.label, phase: 'دانلود از ' + source.label, fraction: 0, received: 0, total: 0 });
+      const res = await httpGet(source.url, 5);
+      const total = parseInt(res.headers['content-length'] || '0', 10);
+      let received = 0;
+
+      await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(part);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (onProgress && total > 0) {
+            onProgress({
+              source: source.label, phase: 'دانلود از ' + source.label,
+              received: received, total: total,
+              fraction: Math.min(1, received / total)
+            });
+          }
+        });
+        res.on('error', reject);
+        out.on('error', reject);
+        out.on('finish', resolve);
+        res.pipe(out);
+      });
+
+      // بررسی سلامت: فایل ggml باید با جادوی 'ggml' شروع شود (نه اشاره‌گر LFS!)
+      const fd = fs.openSync(part, 'r');
+      const head = Buffer.alloc(4);
+      fs.readSync(fd, head, 0, 4, 0);
+      fs.closeSync(fd);
+      if (head.readUInt32LE(0) !== 0x67676d6c) {
+        throw new Error('فایل ggml معتبر نیست (اشاره‌گر LFS؟)');
+      }
+
+      fs.renameSync(part, dest);
+      return { path: dest, source: source.label };
+    } catch (err) {
+      failures.push(source.label + ': ' + err.message);
+      try { fs.unlinkSync(part); } catch (e) {}
+    }
+  }
+  throw new Error('دانلود مدل از هیچ منبعی موفق نبود:\n' + failures.join('\n') +
+    '\nمی‌توانی فایل ggml-' + id + '.bin را دستی دانلود کنی و در این پوشه بگذاری:\n' + paths.models());
+}
+
+// ---------- ترنسکریپشن ----------
+/**
+ * اجرای whisper-cli روی فایل WAV (16kHz mono).
+ * خروجی: آرایه کلمات {text, start, end} بر حسب ثانیه
+ */
+function transcribe(wavPath, opts) {
+  opts = opts || {};
+  const modelId = opts.model || findInstalledModel(DEFAULT_MODEL) || DEFAULT_MODEL;
+  const language = opts.language === 'auto' ? 'auto' : (opts.language || 'fa');
+  const onProgress = opts.onProgress || function () {};
+
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(WHISPER_CLI)) {
+      reject(new Error('whisper-cli.exe پیدا نشد: ' + WHISPER_CLI + ' — update.bat را اجرا کن'));
+      return;
+    }
+    const mp = modelPath(modelId);
+    if (!fs.existsSync(mp)) {
+      reject(new Error('مدل نصب نیست: ' + modelFileName(modelId) + ' — اول مدل را دانلود کن'));
+      return;
+    }
+
+    ensureDirs();
+    // کپی WAV در مسیر امن (ASCII) — از مشکل مسیرهای فارسی در خط فرمان ویندوز جلوگیری می‌کند
+    const workWav = path.join(paths.work(), 'audio.wav');
+    const outPrefix = path.join(paths.work(), 'result');
+    try { fs.copyFileSync(wavPath, workWav); }
+    catch (e) { reject(new Error('کپی فایل صوتی ناموفق: ' + e.message)); return; }
+    try { fs.unlinkSync(outPrefix + '.json'); } catch (e) {}
+
+    const args = [
+      '-m', mp,
+      '-f', workWav,
+      '-l', language,
+      '-oj', '-of', outPrefix,
+      '-ml', '1',                 // هر کلمه = یک بخش → زمان‌بندی دقیق کلمه‌ای
+      '-t', String(Math.min(8, (os.cpus() || []).length || 4))
+    ];
+
+    onProgress({ phase: 'در حال ترنسکریپشن...', fraction: 0 });
+    const child = spawn(WHISPER_CLI, args, { windowsHide: true });
+
+    let stderrTail = '';
+    child.stdout.on('data', (d) => { stderrTail += d.toString(); });
+    child.stderr.on('data', (d) => {
+      const s = d.toString();
+      stderrTail = (stderrTail + s).slice(-2000);
+      const m = s.match(/progress\s*=\s*(\d+)\s*%/);
+      if (m) onProgress({ phase: 'در حال ترنسکریپشن...', fraction: parseInt(m[1], 10) / 100 });
+    });
+
+    child.on('error', (err) => reject(new Error('اجرای whisper-cli ناموفق: ' + err.message)));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error('whisper-cli با کد ' + code + ' بسته شد:\n' + stderrTail.slice(-500)));
+        return;
+      }
+      try {
+        const data = JSON.parse(fs.readFileSync(outPrefix + '.json', 'utf8'));
+        const words = [];
+        for (const seg of (data.transcription || [])) {
+          const text = (seg.text || '').trim();
+          if (!text) continue;
+          const from = (seg.offsets && typeof seg.offsets.from === 'number') ? seg.offsets.from / 1000 : 0;
+          const to = (seg.offsets && typeof seg.offsets.to === 'number') ? seg.offsets.to / 1000 : 0;
+          words.push({ text: text, start: from, end: to });
+        }
+        resolve({
+          words: words,
+          language: (data.result && data.result.language) || language
+        });
+      } catch (e) {
+        reject(new Error('خواندن خروجی JSON ناموفق: ' + e.message + '\n' + stderrTail.slice(-300)));
+      }
+    });
+  });
+}
+
+module.exports = {
+  MODELS, DEFAULT_MODEL, WHISPER_CLI,
+  paths, modelPath, modelFileName, modelInstalled, findInstalledModel,
+  downloadModel, transcribe
+};

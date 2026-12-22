@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  مانیفست پنل CEP — شناسنامه افزونه برای پریمیر پرو
+  هر پنل CEP یک فایل manifest.xml دارد که به ادوبی می‌گوید:
+  این افزونه برای کدام برنامه است، چه اندازه‌ای دارد و از کجا لود شود.
+-->
+<ExtensionManifest Version="7.0" ExtensionBundleId="ir.persiancaptions.panel"
+                   ExtensionBundleVersion="2.0.0"
+                   ExtensionBundleName="Persian Captions"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ExtensionList>
+    <!-- شناسه یکتای افزونه — هرگز تغییرش نده -->
+    <Extension Id="ir.persiancaptions.panel.main" Version="0.1.0" />
+  </ExtensionList>
+
+  <ExecutionEnvironment>
+    <HostList>
+      <!-- پریمیر پرو: CSXS.11 = نسخه 2023 به بعد؛ برای نسخه‌های جدیدتر هم کار می‌کند -->
+      <Host Name="PPRO" Version="[22.0,99.9]" />
+    </HostList>
+    <LocaleList>
+      <Locale Code="All" />
+    </LocaleList>
+    <RequiredRuntimeList>
+      <RequiredRuntime Name="CSXS" Version="11.0" />
+    </RequiredRuntimeList>
+  </ExecutionEnvironment>
+
+  <DispatchInfoList>
+    <Extension Id="ir.persiancaptions.panel.main">
+      <DispatchInfo>
+        <Resources>
+          <!-- نقطه ورود پنل: همین فایل index.html است -->
+          <MainPath>./index.html</MainPath>
+          <ScriptPath>./jsx/premiere-pro.jsx</ScriptPath>
+          <!-- پنل در ابتدا بسته است؛ از منوی Window > Extensions (Legacy) باز می‌شود -->
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>زیرنویس فارسی</Menu>
+          <Geometry>
+            <Size>
+              <!-- اندازه اولیه پنل -->
+              <Height>520</Height>
+              <Width>360</Width>
+            </Size>
+            <MinSize>
+              <Height>300</Height>
+              <Width>280</Width>
+            </MinSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

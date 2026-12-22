@@ -1,0 +1,105 @@
+/* استایل پنل «زیرنویس فارسی» — تم تاریک هماهنگ با پریمیر */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  background: #232323;
+  color: #e8e8e8;
+  font-size: 13px;
+  padding: 10px;
+  direction: rtl;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+h1 { font-size: 15px; }
+h2 { font-size: 13px; margin-bottom: 8px; color: #9ab; }
+
+.card {
+  background: #2d2d2d;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+label {
+  display: block;
+  margin: 6px 0;
+}
+
+input, select {
+  width: 100%;
+  margin-top: 3px;
+  padding: 5px 8px;
+  background: #1c1c1c;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+.checkbox { display: flex; align-items: center; gap: 6px; }
+.checkbox input { width: auto; }
+
+button {
+  padding: 8px 14px;
+  background: #444;
+  color: #fff;
+  border: 1px solid #555;
+  border-radius: 4px;
+  cursor: pointer;
+  width: 100%;
+  margin-top: 6px;
+}
+button:hover { background: #555; }
+button.primary {
+  background: #2d6cdf;
+  border-color: #2d6cdf;
+  font-size: 14px;
+  padding: 10px;
+}
+button.primary:hover { background: #3d7cef; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 10px;
+}
+.badge-off { background: #6b2b2b; }
+.badge-on { background: #2b6b3b; }
+
+.progress-bar {
+  height: 6px;
+  background: #1c1c1c;
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 8px 0 4px;
+}
+#progress-fill {
+  height: 100%;
+  width: 0%;
+  background: #2d6cdf;
+  transition: width 0.3s;
+}
+
+#log {
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  padding: 8px;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+  direction: ltr; /* لاگ فنی چپ‌به‌راست می‌ماند */
+  text-align: left;
+}
+
+.hidden { display: none; }

@@ -1,0 +1,11 @@
+WAV_16kHz_Mono.epr — attribution
+================================
+This Premiere Pro export preset (16 kHz mono PCM WAV for speech-to-text)
+is copied from the open-source project:
+
+  premiere-auto-captions by rafcopy
+  https://github.com/rafcopy/premiere-auto-captions
+  License: MIT
+
+Used here to render sequence audio for the Persian Captions transcription
+engine. Thanks to the author!

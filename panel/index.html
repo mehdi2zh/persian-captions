@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!--
+  رابط کاربری پنل «زیرنویس فارسی»
+  این فایل داخل پنل CEP پریمیر نمایش داده می‌شود (یک Chromium تعبیه‌شده).
+  نکته RTL: کل رابط راست‌به‌چپ طراحی شده — همان مهارتی که برای زیرنویس فارسی لازم داری!
+-->
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>زیرنویس فارسی</title>
+  <link rel="stylesheet" href="css/panel.css">
+</head>
+<body>
+  <header>
+    <h1>🇮🇷 زیرنویس خودکار فارسی</h1>
+    <span id="engine-status" class="badge badge-off">موتور: قطع</span>
+  </header>
+
+  <!-- بخش ۱: وضعیت اتصال به پریمیر -->
+  <section class="card">
+    <h2>وضعیت پروژه</h2>
+    <p>سکانس فعال: <strong id="sequence-name">—</strong></p>
+    <button id="btn-refresh">بروزرسانی اطلاعات سکانس</button>
+  </section>
+
+  <!-- بخش ۲: تنظیمات ترنسکریپشن -->
+  <section class="card">
+    <h2>تنظیمات</h2>
+    <label>
+      زبان گفتار:
+      <select id="language">
+        <option value="fa" selected>فارسی</option>
+        <option value="auto">تشخیص خودکار</option>
+        <option value="en">انگلیسی</option>
+      </select>
+    </label>
+    <label>
+      موتور ترنسکریپشن:
+      <select id="engine">
+        <option value="local" selected>لوکال (آفلاین - Whisper)</option>
+        <option value="cloud">ابری (نیازمند کلید API)</option>
+      </select>
+    </label>
+    <label>
+      حداکثر کاراکتر هر خط:
+      <input type="number" id="max-chars" value="42" min="20" max="80">
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" id="shaped-srt" checked>
+      خروجی سازگار با پریمیر (شکل‌دهی حروف فارسی)
+    </label>
+  </section>
+
+  <!-- بخش ۳: اجرا -->
+  <section class="card">
+    <button id="btn-transcribe" class="primary">🎙️ ترنسکریپت و ساخت زیرنویس</button>
+    <div id="progress" class="hidden">
+      <div class="progress-bar"><div id="progress-fill"></div></div>
+      <p id="progress-text">در حال پردازش...</p>
+    </div>
+  </section>
+
+  <!-- بخش ۴: لاگ -->
+  <section class="card">
+    <h2>گزارش</h2>
+    <pre id="log">آماده. ✅</pre>
+  </section>
+
+  <!-- کتابخانه رسمی ادوبی برای ارتباط پنل با ExtendScript -->
+  <script src="js/CSInterface.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
