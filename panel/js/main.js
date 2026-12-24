@@ -11,7 +11,7 @@
  *    فرستاده می‌شود و هر نتیجه decode می‌شود.
  */
 
-var PANEL_VERSION = "2.0.3";
+var PANEL_VERSION = "2.0.4";
 
 // ---------- بارگذاری مقاوم ماژول‌ها ----------
 // در CEP، require نسبی ممکن است از مسیر index.html حل شود نه پوشه js/
@@ -268,11 +268,10 @@ async function runTranscribe() {
       log("تبدیل شد ✅: " + audioPath);
     }
 
-    // --- گام ۲: دانلود مدل در صورت نیاز (یک‌بار) ---
-    var modelId = engine.findInstalledModel();
-    if (!modelId) {
-      modelId = engine.DEFAULT_MODEL;
-      log("مدل نصب نیست — دانلود یک‌باره: " + engine.modelFileName(modelId) + " (~" +
+    // --- گام ۲: مدل انتخابی از رابط — دانلود در صورت نیاز (یک‌بار) ---
+    var modelId = document.getElementById("model-choice").value || engine.DEFAULT_MODEL;
+    if (!engine.modelInstalled(modelId)) {
+      log("مدل «" + modelId + "» نصب نیست — دانلود یک‌باره: " + engine.modelFileName(modelId) + " (~" +
         (engine.MODELS.find(function (m) { return m.id === modelId; }) || {}).mb + "MB)");
       log("این دانلود فقط یک‌بار انجام می‌شود و برای همیشه می‌ماند...");
       await engine.downloadModel(modelId, function (p) {
@@ -281,6 +280,8 @@ async function runTranscribe() {
       });
       log("مدل دانلود شد ✅");
       checkEngine();
+    } else {
+      log("مدل انتخابی آماده است: " + modelId + " ✅");
     }
 
     // --- گام ۳: ترنسکریپشن ---

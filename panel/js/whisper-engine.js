@@ -50,7 +50,7 @@ const MODELS = [
   { id: 'small',                mb: 466, label: 'Small (کامل)' },
   { id: 'large-v3-turbo-q5_0',  mb: 574, label: 'Large v3 Turbo q5_0 (بهترین فارسی)' }
 ];
-const DEFAULT_MODEL = 'small-q8_0';
+const DEFAULT_MODEL = 'base';
 
 function modelFileName(id) { return 'ggml-' + id + '.bin'; }
 function modelPath(id) { return path.join(paths.models(), modelFileName(id)); }
@@ -187,15 +187,26 @@ function transcribe(wavPath, opts) {
     catch (e) { reject(new Error('کپی فایل صوتی ناموفق: ' + e.message)); return; }
     try { fs.unlinkSync(outPrefix + '.json'); } catch (e) {}
 
+    // ---------- آرگومان‌ها (تست‌شده با ساخت واقعی whisper.cpp) ----------
+    // نکته مهم: -ml در whisper.cpp جدید یعنی «حداکثر کاراکتر» — باگ حلقه بی‌نهایت می‌ساخت!
+    // زمان‌بندی کلمه‌ای از tokens داخل JSON کامل (-ojf) استخراج می‌شود — بدون آن ترفند.
     const args = [
       '-m', mp,
       '-f', workWav,
       '-l', language,
-      '-oj', '-of', outPrefix,
-      '-ml', '1',                 // هر کلمه = یک بخش → زمان‌بندی دقیق کلمه‌ای
-      '-pp',                      // نمایش پیشرفت واقعی (بدون این فلگ، درصد همیشه 0 می‌ماند!)
-      '-t', String(Math.min(8, (os.cpus() || []).length || 4))
+      '-ojf', '-of', outPrefix,  // JSON کامل: tokens با زمان‌بندی دقیق
+      '-pp',                     // نمایش پیشرفت واقعی
+      '-t', String(Math.min(12, (os.cpus() || []).length || 4))
     ];
+    // VAD (تشخیص گفتار): سکوت‌ها را حذف می‌کند → هم سریع‌تر، هم بدون توهم روی سکوت
+    const vadModel = path.join(TOOLS_DIR, 'ggml-silero-v5.1.2.bin');
+    if (fs.existsSync(vadModel)) {
+      args.push('--vad', '-vm', vadModel);
+    }
+    // حالت سریع برای مدل‌های سبک: جستجوی حریصانه به‌جای beam search (۲ برابر سریع‌تر)
+    if (/^ggml-(tiny|base)/.test(modelFileName(modelId))) {
+      args.push('-bs', '1');
+    }
 
     onProgress({ phase: 'در حال ترنسکریپشن...', fraction: 0, elapsed: 0 });
     const startTime = Date.now();
@@ -203,7 +214,19 @@ function transcribe(wavPath, opts) {
 
     let stderrTail = '';
     let lastFraction = 0;
-    let lastActivity = Date.now();
+
+    // ---------- نگهبان (watchdog): اگر گیر کرد، Prozess را بکش ----------
+    // سقف مجاز: ۸ برابر طول صدا + ۶۰ ثانیه (حداقل ۹۰ ثانیه)
+    let durSec = 5;
+    try { durSec = Math.max(1, (fs.statSync(workWav).size - 44) / 32000); } catch (e) {}
+    const limitMs = Math.max(90000, durSec * 8 * 1000 + 60000);
+    const watchdog = setTimeout(() => {
+      try { child.kill(); } catch (e) {}
+      clearInterval(ticker);
+      reject(new Error('ترنسکریپشن بیش از حد طول کشید (' + Math.round(limitMs / 60000) +
+        ' دقیقه برای ' + Math.round(durSec) + ' ثانیه صدا) و متوقف شد.\n' +
+        'آخرین خروجی موتور:\n' + stderrTail.slice(-300)));
+    }, limitMs);
 
     // شمارنده زمان سپری‌شده — حتی اگر خط پیشرفت نیاید، کاربر زنده بودن را می‌بیند
     const ticker = setInterval(() => {
@@ -225,9 +248,10 @@ function transcribe(wavPath, opts) {
     child.stdout.on('data', (d) => { const s = d.toString(); stderrTail = (stderrTail + s).slice(-2000); handleChunk(s); });
     child.stderr.on('data', (d) => { const s = d.toString(); stderrTail = (stderrTail + s).slice(-2000); handleChunk(s); });
 
-    child.on('error', (err) => { clearInterval(ticker); reject(new Error('اجرای whisper-cli ناموفق: ' + err.message)); });
+    child.on('error', (err) => { clearInterval(ticker); clearTimeout(watchdog); reject(new Error('اجرای whisper-cli ناموفق: ' + err.message)); });
     child.on('close', (code) => {
       clearInterval(ticker);
+      clearTimeout(watchdog);
       if (code !== 0) {
         reject(new Error('whisper-cli با کد ' + code + ' بسته شد:\n' + stderrTail.slice(-500)));
         return;
@@ -235,12 +259,33 @@ function transcribe(wavPath, opts) {
       try {
         const data = JSON.parse(fs.readFileSync(outPrefix + '.json', 'utf8'));
         const words = [];
+        // استخراج کلمات از tokens (زمان‌بندی دقیق کلمه‌ای — تست‌شده روی whisper.cpp واقعی)
+        // قانون: توکنی که با فاصله شروع می‌شود = کلمه جدید؛ بدون فاصله = ادامه کلمه قبلی
         for (const seg of (data.transcription || [])) {
-          const text = (seg.text || '').trim();
-          if (!text) continue;
-          const from = (seg.offsets && typeof seg.offsets.from === 'number') ? seg.offsets.from / 1000 : 0;
-          const to = (seg.offsets && typeof seg.offsets.to === 'number') ? seg.offsets.to / 1000 : 0;
-          words.push({ text: text, start: from, end: to });
+          const tokens = seg.tokens || [];
+          if (tokens.length > 0) {
+            for (const tk of tokens) {
+              const t = tk.text || '';
+              if (!t || /^\[_/.test(t)) continue; // توکن‌های ویژه مثل [_BEG_] را رد کن
+              const from = (tk.offsets && typeof tk.offsets.from === 'number') ? tk.offsets.from / 1000 : 0;
+              const to = (tk.offsets && typeof tk.offsets.to === 'number') ? tk.offsets.to / 1000 : from;
+              if (/^\s/.test(t) || words.length === 0) {
+                const trimmed = t.trim();
+                if (trimmed) words.push({ text: trimmed, start: from, end: to });
+              } else {
+                const w = words[words.length - 1];
+                w.text += t;       // ادامه همان کلمه (زیرواژه یا نقطه‌گذاری)
+                w.end = to;
+              }
+            }
+          } else {
+            // قدیمی: خود بخش را یک کلمه حساب کن
+            const text = (seg.text || '').trim();
+            if (!text) continue;
+            const from = (seg.offsets && typeof seg.offsets.from === 'number') ? seg.offsets.from / 1000 : 0;
+            const to = (seg.offsets && typeof seg.offsets.to === 'number') ? seg.offsets.to / 1000 : 0;
+            words.push({ text: text, start: from, end: to });
+          }
         }
         resolve({
           words: words,

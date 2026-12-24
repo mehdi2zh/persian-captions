@@ -42,6 +42,15 @@
       </select>
     </label>
     <label>
+      سرعت و کیفیت مدل:
+      <select id="model-choice">
+        <option value="tiny">⚡ خیلی سریع (tiny — برای تست)</option>
+        <option value="base" selected>🚀 سریع (base — پیش‌فرض)</option>
+        <option value="small-q8_0">⚖️ متعادل (small — فارسی بهتر)</option>
+        <option value="large-v3-turbo-q5_0">🎯 دقیق (large — بهترین فارسی)</option>
+      </select>
+    </label>
+    <label>
       حداکثر کاراکتر هر خط:
       <input type="number" id="max-chars" value="42" min="20" max="80">
     </label>
