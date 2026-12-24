@@ -1,4 +1,4 @@
-# update.ps1 — به‌روزرسانی خودکار پلاگین از گیت‌هاب
+﻿# update.ps1 — به‌روزرسانی خودکار پلاگین از گیت‌هاب
 # از https://github.com/mehdi2zh/persian-captions می‌گیرد و جایگزین می‌کند.
 # مدل‌های دانلودشده هرگز پاک یا دوباره دانلود نمی‌شوند.
 
@@ -16,12 +16,17 @@ Log "در حال دریافت آخرین نسخه از گیت‌هاب..."
 try {
   Invoke-WebRequest -Uri $RepoUrl -OutFile $TempZip -UseBasicParsing -TimeoutSec 300
 } catch {
-  Log "خطا در دانلود: $($_.Exception.Message)"
+  Log ("خطا در دانلود: " + $_.Exception.Message)
   exit 1
 }
 
 if (Test-Path $TempDir) { Remove-Item $TempDir -Recurse -Force }
-Expand-Archive -Path $TempZip -DestinationPath $TempDir -Force
+try {
+  Expand-Archive -Path $TempZip -DestinationPath $TempDir -Force
+} catch {
+  Log ("خطا در استخراج: " + $_.Exception.Message)
+  exit 1
+}
 
 # پوشه استخراج‌شده: persian-captions-main
 $SrcRoot = Get-ChildItem $TempDir -Directory | Select-Object -First 1
@@ -32,7 +37,12 @@ $SrcPanel = Join-Path $SrcRoot.FullName "panel"
 if (-not (Test-Path $SrcPanel)) { Log "پوشه panel در نسخه جدید پیدا نشد"; exit 1 }
 
 New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
-Copy-Item -Path (Join-Path $SrcPanel "*") -Destination $DestDir -Recurse -Force
+try {
+  Copy-Item -Path (Join-Path $SrcPanel "*") -Destination $DestDir -Recurse -Force
+} catch {
+  Log ("خطا در کپی فایل‌ها (پریمیر باز است؟ ببند و دوباره بزن): " + $_.Exception.Message)
+  exit 1
+}
 
 # کپی اسکریپت‌های به‌روزرسانی کنار خود پلاگین (نصب‌شده) تا دفعه بعد از همان‌جا اجرا شود
 foreach ($f in @("update.bat", "update.ps1", "install.bat", "repair.bat", "repair.ps1", "README.md")) {
