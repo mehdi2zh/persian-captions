@@ -11,7 +11,7 @@
  *    فرستاده می‌شود و هر نتیجه decode می‌شود.
  */
 
-var PANEL_VERSION = "2.0.2";
+var PANEL_VERSION = "2.0.3";
 
 // ---------- بارگذاری مقاوم ماژول‌ها ----------
 // در CEP، require نسبی ممکن است از مسیر index.html حل شود نه پوشه js/
@@ -284,11 +284,27 @@ async function runTranscribe() {
     }
 
     // --- گام ۳: ترنسکریپشن ---
+    // طول صدا را تخمین بزن (WAV 16kHz mono 16bit = 32000 بایت بر ثانیه)
+    try {
+      var fs2 = require("fs");
+      var st = fs2.statSync(audioPath);
+      if (/\.wav$/i.test(audioPath) && st.size > 44) {
+        var durMin = (st.size - 44) / 32000 / 60;
+        log("طول صدا: " + durMin.toFixed(1) + " دقیقه");
+        if (durMin > 8) {
+          log("⚠ ویدیو بلند است — ترنسکریپشن ممکن است چند دقیقه طول بکشد. شمارنده زمان را نگاه کن؛ اگر جلو می‌رود یعنی سالم است.");
+        }
+      }
+    } catch (e) {}
+
     setProgress(40, "در حال تبدیل گفتار به متن...");
     var result = await engine.transcribe(audioPath, {
       model: modelId,
       language: language,
-      onProgress: function (p) { setProgress(40 + p.fraction * 40, p.phase + " " + Math.round(p.fraction * 100) + "%"); }
+      onProgress: function (p) {
+        var pctTxt = p.fraction > 0 ? " " + Math.round(p.fraction * 100) + "%" : "";
+        setProgress(40 + p.fraction * 40, p.phase + pctTxt);
+      }
     });
     var words = result.words;
     if (!words || words.length === 0) {

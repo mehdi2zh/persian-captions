@@ -193,23 +193,41 @@ function transcribe(wavPath, opts) {
       '-l', language,
       '-oj', '-of', outPrefix,
       '-ml', '1',                 // هر کلمه = یک بخش → زمان‌بندی دقیق کلمه‌ای
+      '-pp',                      // نمایش پیشرفت واقعی (بدون این فلگ، درصد همیشه 0 می‌ماند!)
       '-t', String(Math.min(8, (os.cpus() || []).length || 4))
     ];
 
-    onProgress({ phase: 'در حال ترنسکریپشن...', fraction: 0 });
+    onProgress({ phase: 'در حال ترنسکریپشن...', fraction: 0, elapsed: 0 });
+    const startTime = Date.now();
     const child = spawn(WHISPER_CLI, args, { windowsHide: true });
 
     let stderrTail = '';
-    child.stdout.on('data', (d) => { stderrTail += d.toString(); });
-    child.stderr.on('data', (d) => {
-      const s = d.toString();
-      stderrTail = (stderrTail + s).slice(-2000);
-      const m = s.match(/progress\s*=\s*(\d+)\s*%/);
-      if (m) onProgress({ phase: 'در حال ترنسکریپشن...', fraction: parseInt(m[1], 10) / 100 });
-    });
+    let lastFraction = 0;
+    let lastActivity = Date.now();
 
-    child.on('error', (err) => reject(new Error('اجرای whisper-cli ناموفق: ' + err.message)));
+    // شمارنده زمان سپری‌شده — حتی اگر خط پیشرفت نیاید، کاربر زنده بودن را می‌بیند
+    const ticker = setInterval(() => {
+      const secs = Math.floor((Date.now() - startTime) / 1000);
+      const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+      const ss = String(secs % 60).padStart(2, '0');
+      onProgress({ phase: 'در حال ترنسکریپشن... (' + mm + ':' + ss + ')', fraction: lastFraction, elapsed: secs });
+    }, 2000);
+
+    function handleChunk(s) {
+      lastActivity = Date.now();
+      const m = s.match(/progress\s*=\s*(\d+)\s*%/g);
+      if (m && m.length) {
+        const last = m[m.length - 1].match(/(\d+)/);
+        if (last) { lastFraction = parseInt(last[1], 10) / 100; }
+      }
+    }
+
+    child.stdout.on('data', (d) => { const s = d.toString(); stderrTail = (stderrTail + s).slice(-2000); handleChunk(s); });
+    child.stderr.on('data', (d) => { const s = d.toString(); stderrTail = (stderrTail + s).slice(-2000); handleChunk(s); });
+
+    child.on('error', (err) => { clearInterval(ticker); reject(new Error('اجرای whisper-cli ناموفق: ' + err.message)); });
     child.on('close', (code) => {
+      clearInterval(ticker);
       if (code !== 0) {
         reject(new Error('whisper-cli با کد ' + code + ' بسته شد:\n' + stderrTail.slice(-500)));
         return;
