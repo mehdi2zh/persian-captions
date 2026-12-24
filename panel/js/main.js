@@ -11,7 +11,7 @@
  *    فرستاده می‌شود و هر نتیجه decode می‌شود.
  */
 
-var PANEL_VERSION = "2.0.4";
+var PANEL_VERSION = "2.0.5";
 
 // ---------- بارگذاری مقاوم ماژول‌ها ----------
 // در CEP، require نسبی ممکن است از مسیر index.html حل شود نه پوشه js/
@@ -184,8 +184,12 @@ function checkEngine() {
       log("موتور آماده است ولی مدل دانلود نشده — هنگام ترنسکریپت خودکار دانلود می‌شود");
       return true;
     }
+    // مدل نصب‌شده را در منو خودکار انتخاب کن — هرگز دانلود جدید تحمیل نکن!
+    var dd = document.getElementById("model-choice");
+    if (dd) { dd.value = model; }
     setBadge("موتور: آماده ✅", true);
     log("موتور محلی آماده است (مدل: " + model + ") — کاملاً آفلاین");
+    log("مدل‌های نصب‌شده قبلیت استفاده می‌شوند — دانلود جدید فقط اگر خودت مدل دیگری انتخاب کنی ✅");
     return true;
   } catch (e) {
     setBadge("موتور: خطا ❌", false);
@@ -226,39 +230,78 @@ async function runTranscribe() {
   btn.disabled = true;
 
   try {
-    // --- گام ۱: استخراج WAV از میکس سکانس ---
-    setProgress(5, "در حال استخراج صدا از سکانس...");
+    // --- گام ۱: منبع صدا — کل سکانس یا کلیپ انتخاب‌شده ---
+    setProgress(5, "در حال آماده‌سازی صدا...");
     var audioPath = null;
     var offset = 0;
+    var clipInfo = null;
+    var sourceMode = document.getElementById("audio-source").value;
 
-    var panelDirA = "";
-    try { panelDirA = csInterface.getSystemPath("extension") || ""; } catch (e) {}
-    var panelDirB = window.location ? decodeURI(window.location.pathname || "").replace(/^\//, "") : "";
-
-    var exportResult = await evalJSX("$.exportActiveSequenceAudio(" +
-      toAsciiLiteral(panelDirA) + "," + toAsciiLiteral(panelDirB) + ")");
-
-    if (exportResult.indexOf("OK|") === 0) {
-      audioPath = exportResult.slice(3);
-      log("روش: خروجی WAV از میکس سکانس ✅");
-      log("فایل صوتی: " + audioPath);
-    } else {
-      // جایگزین: فایل منبع اولین کلیپ (فقط اگر WAV باشد — whisper-cli فقط WAV می‌خواند)
-      log("خروجی سکانس ممکن نشد (" + exportResult + ")");
-      log("روش جایگزین: فایل منبع اولین کلیپ");
-      var srcInfo = await evalJSX("$.getSequenceAudioSource()");
-      var lines = srcInfo.split("\n");
-      if (lines[0] !== "OK") {
-        throw new Error("دسترسی به صدا ناموفق: " + (lines[1] || srcInfo));
+    if (sourceMode === "clip") {
+      // حالت کلیپ: فقط کلیپی که کاربر در تایم‌لاین انتخاب کرده
+      var selRes = await evalJSX("$.getSelectedClipInfo()");
+      if (selRes.indexOf("OK|") === 0) {
+        var parts = selRes.split("|");
+        clipInfo = {
+          path: parts[1],
+          start: parseFloat(parts[2]) || 0,
+          inP: parseFloat(parts[3]) || 0,
+          outP: parseFloat(parts[4]) || 0,
+          name: parts[5] || ""
+        };
+        audioPath = clipInfo.path;
+        // زمان تایم‌لاین = زمان فایل + (شروع کلیپ - inPoint)
+        offset = clipInfo.start - clipInfo.inP;
+        log("حالت: کلیپ انتخاب‌شده ✅ — «" + clipInfo.name + "»");
+        log("فایل: " + clipInfo.path + " (محدوده کلیپ: " + clipInfo.inP.toFixed(2) + " تا " + clipInfo.outP.toFixed(2) + " ثانیه)");
+      } else if (selRes.indexOf("NULL|NO_SELECTION") === 0) {
+        throw new Error("کلیپی انتخاب نشده — در تایم‌لاین روی کلیپ موردنظر کلیک کن تا انتخاب شود، بعد دوباره بزن.");
+      } else if (selRes.indexOf("NULL|NO_API") === 0) {
+        throw new Error("این نسخه پریمیر انتخاب کلیپ را پشتیبانی نمی‌کند — از حالت «کل سکانس» استفاده کن.");
+      } else {
+        throw new Error("دسترسی به کلیپ انتخاب‌شده ناموفق: " + selRes);
       }
-      audioPath = lines[1];
-      offset = parseFloat(lines[2]) - parseFloat(lines[3]);
-      log("فایل منبع: " + audioPath + " (آفست: " + offset.toFixed(2) + "s)");
+    } else {
+      // حالت کل سکانس: خروجی WAV از میکس
+      var panelDirA = "";
+      try { panelDirA = csInterface.getSystemPath("extension") || ""; } catch (e) {}
+      var panelDirB = window.location ? decodeURI(window.location.pathname || "").replace(/^\//, "") : "";
+
+      var exportResult = await evalJSX("$.exportActiveSequenceAudio(" +
+        toAsciiLiteral(panelDirA) + "," + toAsciiLiteral(panelDirB) + ")");
+
+      if (exportResult.indexOf("OK|") === 0) {
+        audioPath = exportResult.slice(3);
+        log("روش: خروجی WAV از میکس سکانس ✅");
+        log("فایل صوتی: " + audioPath);
+      } else {
+        // جایگزین: فایل منبع اولین کلیپ
+        log("خروجی سکانس ممکن نشد (" + exportResult + ")");
+        log("روش جایگزین: فایل منبع اولین کلیپ");
+        var srcInfo = await evalJSX("$.getSequenceAudioSource()");
+        var lines = srcInfo.split("\n");
+        if (lines[0] !== "OK") {
+          throw new Error("دسترسی به صدا ناموفق: " + (lines[1] || srcInfo));
+        }
+        audioPath = lines[1];
+        offset = parseFloat(lines[2]) - parseFloat(lines[3]);
+        log("فایل منبع: " + audioPath + " (آفست: " + offset.toFixed(2) + "s)");
+      }
     }
 
-    // --- گام ۱.۵: اگر ورودی WAV/MP3/FLAC نیست (مثل MP4)، با ffmpeg تبدیل کن ---
-    // whisper-cli فقط WAV/MP3/FLAC می‌خواند — بقیه فرمت‌ها با ffmpeg تبدیل می‌شوند
-    if (!/\.(wav|mp3|flac)$/i.test(audioPath)) {
+    // --- گام ۱.۵: آماده‌سازی فایل صوتی ---
+    var clipTrimmed = false;
+    if (clipInfo && clipInfo.outP > clipInfo.inP + 0.1) {
+      // حالت کلیپ: فقط محدوده استفاده‌شده کلیپ بریده می‌شود — هم سریع‌تر، هم دقیق‌تر
+      log("برش محدوده کلیپ (" + (clipInfo.outP - clipInfo.inP).toFixed(2) + " ثانیه) با ffmpeg...");
+      await engine.ensureFfmpeg(function (p) { setProgress(8 + (p.fraction || 0) * 10, p.phase); });
+      audioPath = await engine.convertToWav(clipInfo.path, function (p) { setProgress(18, p.phase); },
+        { ss: clipInfo.inP, to: clipInfo.outP });
+      offset = clipInfo.start; // زمان‌های فایل برش‌خورده از صفرِ کلیپ است
+      clipTrimmed = true;
+      log("برش خورد ✅ — فقط همین محدوده ترنسکرایب می‌شود");
+    } else if (!/\.(wav|mp3|flac)$/i.test(audioPath)) {
+      // whisper-cli فقط WAV/MP3/FLAC می‌خواند — بقیه فرمت‌ها با ffmpeg تبدیل می‌شوند
       log("فرمت ورودی (" + audioPath.split(".").pop() + ") نیاز به تبدیل دارد — استفاده از ffmpeg");
       await engine.ensureFfmpeg(function (p) {
         setProgress(8 + (p.fraction || 0) * 10, p.phase);
@@ -311,15 +354,33 @@ async function runTranscribe() {
     if (!words || words.length === 0) {
       throw new Error("متنی تشخیص داده نشد");
     }
+    // در حالت کلیپِ بدون برش: فقط کلمات داخل محدوده کلیپ (inPoint تا outPoint فایل)
+    if (clipInfo && !clipTrimmed && clipInfo.outP > clipInfo.inP) {
+      var beforeCount = words.length;
+      words = words.filter(function (w) {
+        return w.start >= clipInfo.inP - 0.05 && w.start < clipInfo.outP + 0.05;
+      });
+      log("کلمات داخل محدوده کلیپ: " + words.length + " از " + beforeCount);
+      if (words.length === 0) { throw new Error("در محدوده کلیپ انتخاب‌شده گفتاری پیدا نشد"); }
+    }
     words = words.map(function (w) { return { text: w.text, start: w.start + offset, end: w.end + offset }; });
     log("تعداد کلمات: " + words.length + " (زبان تشخیص‌داده: " + result.language + ")");
 
     // --- گام ۴: ساخت SRT + شکل‌دهی فارسی ---
     setProgress(85, "در حال ساخت زیرنویس...");
     var srt = buildSRT(words, maxChars);
-    if (shaped && language === "fa") {
+    // شکل‌دهی: هر وقت متن فارسی/عربی دارد — فارغ از انتخاب زبان! (باگ قبلی: فقط fa)
+    var hasArabic = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(srt);
+    log("بررسی شکل‌دهی ← متن فارسی: " + (hasArabic ? "دارد" : "ندارد") + " | گزینه شکل‌دهی: " + (shaped ? "روشن" : "خاموش"));
+    if (shaped && hasArabic) {
+      var sampleBefore = (srt.split("\n\n")[0] || "").split("\n")[2] || "";
       srt = PersianText.shapeSRTForPremiere(srt);
+      var sampleAfter = (srt.split("\n\n")[0] || "").split("\n")[2] || "";
       log("شکل‌دهی حروف فارسی اعمال شد ✅");
+      log("نمونه قبل: " + sampleBefore);
+      log("نمونه بعد:  " + sampleAfter);
+    } else if (!shaped && hasArabic) {
+      log("⚠ شکل‌دهی خاموش است — برای اتصال حروف فارسی، تیک «خروجی سازگار با پریمیر» را بزن");
     }
 
     // --- گام ۵: کپشن ترک روی تایم‌لاین ---

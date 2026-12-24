@@ -62,6 +62,9 @@ function modelInstalled(id) {
 
 function findInstalledModel(preferred) {
   if (preferred && modelInstalled(preferred)) return preferred;
+  // اولویت انتخاب مدل نصب‌شده: باکیفیت‌ترینِ موجود — هرگز دانلود جدید تحمیل نکن
+  const priority = ['small-q8_0', 'small', 'base', 'tiny', 'large-v3-turbo-q5_0'];
+  for (const id of priority) { if (modelInstalled(id)) return id; }
   for (const m of MODELS) { if (modelInstalled(m.id)) return m.id; }
   return null;
 }
@@ -357,9 +360,10 @@ async function ensureFfmpeg(onProgress) {
 
 /**
  * تبدیل هر فایل صوتی/ویدیویی (MP4, MOV, MKV, ...) به WAV 16kHz mono
+ * اختیاری: trim = {ss: ثانیه شروع, to: ثانیه پایان} → فقط همان محدوده بریده می‌شود
  * خروجی: مسیر WAV تبدیل‌شده در پوشه work
  */
-function convertToWav(inputPath, onProgress) {
+function convertToWav(inputPath, onProgress, trim) {
   return new Promise((resolve, reject) => {
     const ff = ffmpegPath();
     if (!fs.existsSync(ff)) { reject(new Error('ffmpeg پیدا نشد')); return; }
@@ -367,8 +371,13 @@ function convertToWav(inputPath, onProgress) {
     const outWav = path.join(paths.work(), 'converted.wav');
     try { fs.unlinkSync(outWav); } catch (e) {}
 
-    if (onProgress) onProgress({ phase: 'تبدیل صدا به WAV با ffmpeg...', fraction: 0 });
-    const args = ['-y', '-i', inputPath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outWav];
+    if (onProgress) onProgress({ phase: trim ? 'برش و تبدیل صدای کلیپ با ffmpeg...' : 'تبدیل صدا به WAV با ffmpeg...', fraction: 0 });
+    let args;
+    if (trim && typeof trim.ss === 'number' && typeof trim.to === 'number' && trim.to > trim.ss) {
+      args = ['-y', '-ss', String(trim.ss), '-to', String(trim.to), '-i', inputPath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outWav];
+    } else {
+      args = ['-y', '-i', inputPath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outWav];
+    }
     const child = spawn(ff, args, { windowsHide: true });
     let tail = '';
     child.stderr.on('data', (d) => { tail = (tail + d.toString()).slice(-1500); });

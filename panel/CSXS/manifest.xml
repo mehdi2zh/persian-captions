@@ -5,7 +5,7 @@
   این افزونه برای کدام برنامه است، چه اندازه‌ای دارد و از کجا لود شود.
 -->
 <ExtensionManifest Version="7.0" ExtensionBundleId="ir.persiancaptions.panel"
-                   ExtensionBundleVersion="2.0.4"
+                   ExtensionBundleVersion="2.0.5"
                    ExtensionBundleName="Persian Captions"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>

@@ -164,6 +164,46 @@ $.getSequenceAudioSource = function () {
  * SRT می‌نویسد، وارد پروژه می‌کند، کپشن ترک می‌سازد.
  * @param srtContent متن SRT (پنل آن را با \uXXXX فرار داده تا سالم برسد)
  */
+// ---------- اطلاعات کلیپ انتخاب‌شده در تایم‌لاین ----------
+// خروجی: encodeURI("OK|مسیر|شروع‌در‌تایم‌لاین|inPoint|outPoint|نام")
+// یا encodeURI("NULL|کد|جزئیات")
+$.getSelectedClipInfo = function () {
+  if (!app.project || !app.project.activeSequence) {
+    return encodeURI("NULL|NO_SEQUENCE|");
+  }
+  var seq = app.project.activeSequence;
+
+  var sel = null;
+  try {
+    sel = seq.getSelection();
+  } catch (e) {
+    return encodeURI("NULL|NO_API|" + e.toString());
+  }
+  if (!sel || sel.length === 0) {
+    return encodeURI("NULL|NO_SELECTION|");
+  }
+
+  var clip = null;
+  for (var i = 0; i < sel.length; i++) {
+    try {
+      if (sel[i] && sel[i].projectItem) { clip = sel[i]; break; }
+    } catch (e) {}
+  }
+  if (!clip) { return encodeURI("NULL|NO_SELECTION|"); }
+
+  var path = "";
+  try { path = clip.projectItem.getMediaPath(); } catch (e) {}
+  if (!path) { return encodeURI("NULL|NO_MEDIA|" + clip.name); }
+
+  var start = 0, inP = 0, outP = 0, nm = "";
+  try { start = clip.start.seconds; } catch (e) {}
+  try { inP = clip.inPoint.seconds; } catch (e) {}
+  try { outP = clip.outPoint.seconds; } catch (e) {}
+  try { nm = clip.name; } catch (e) {}
+
+  return encodeURI("OK|" + path + "|" + start + "|" + inP + "|" + outP + "|" + nm);
+};
+
 $.importSRT = function (srtContent) {
   if (!app.project || !app.project.activeSequence) {
     return encodeURI("ERROR: سکانسی باز نیست");
