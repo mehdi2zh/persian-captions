@@ -9,3 +9,5 @@ is copied from the open-source project:
 
 Used here to render sequence audio for the Persian Captions transcription
 engine. Thanks to the author!
+
+ffmpeg.exe - https://www.gyan.dev/ffmpeg/builds/ (FFmpeg team, GPL/LGPL) - downloaded once from project GitHub release

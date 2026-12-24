@@ -32,12 +32,14 @@ function rootDir() {
 const paths = {
   root: rootDir,
   models: () => path.join(rootDir(), 'models'),
-  work: () => path.join(rootDir(), 'work')
+  work: () => path.join(rootDir(), 'work'),
+  tools: () => path.join(rootDir(), 'tools')
 };
 
 function ensureDirs() {
   fs.mkdirSync(paths.models(), { recursive: true });
   fs.mkdirSync(paths.work(), { recursive: true });
+  fs.mkdirSync(paths.tools(), { recursive: true });
 }
 
 // ---------- فهرست مدل‌ها ----------
@@ -233,8 +235,94 @@ function transcribe(wavPath, opts) {
   });
 }
 
+// ---------- ffmpeg (تبدیل MP4/MOV/... به WAV) ----------
+// مثل مدل: یک‌بار دانلود می‌شود و در LOCALAPPDATA می‌ماند (با آپدیت پاک نمی‌شود)
+
+function ffmpegPath() { return path.join(paths.tools(), 'ffmpeg.exe'); }
+
+function ffmpegInstalled() {
+  try { return fs.statSync(ffmpegPath()).size > 10 * 1024 * 1024; }
+  catch (e) { return false; }
+}
+
+/** دانلود یک‌باره ffmpeg از GitHub Release ریپوی پروژه */
+async function ensureFfmpeg(onProgress) {
+  if (ffmpegInstalled()) return ffmpegPath();
+  ensureDirs();
+  const dest = ffmpegPath();
+  const part = dest + '.part';
+  const failures = [];
+
+  const sources = [
+    { label: 'GitHub', url: 'https://github.com/mehdi2zh/persian-captions/releases/download/models/ffmpeg.exe' }
+  ];
+
+  for (const source of sources) {
+    try {
+      if (onProgress) onProgress({ phase: 'دانلود ffmpeg (یک‌بار) از ' + source.label, fraction: 0 });
+      const res = await httpGet(source.url, 5);
+      const total = parseInt(res.headers['content-length'] || '0', 10);
+      let received = 0;
+      await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(part);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (onProgress && total > 0) {
+            onProgress({ phase: 'دانلود ffmpeg (یک‌بار) از ' + source.label, fraction: Math.min(1, received / total) });
+          }
+        });
+        res.on('error', reject);
+        out.on('error', reject);
+        out.on('finish', resolve);
+        res.pipe(out);
+      });
+      // بررسی جادوی MZ (فایل اجرایی ویندوز)
+      const fd = fs.openSync(part, 'r');
+      const head = Buffer.alloc(2);
+      fs.readSync(fd, head, 0, 2, 0);
+      fs.closeSync(fd);
+      if (head[0] !== 0x4d || head[1] !== 0x5a) throw new Error('فایل اجرایی معتبر نیست');
+      fs.renameSync(part, dest);
+      return dest;
+    } catch (err) {
+      failures.push(source.label + ': ' + err.message);
+      try { fs.unlinkSync(part); } catch (e) {}
+    }
+  }
+  throw new Error('دانلود ffmpeg ناموفق بود:\n' + failures.join('\n'));
+}
+
+/**
+ * تبدیل هر فایل صوتی/ویدیویی (MP4, MOV, MKV, ...) به WAV 16kHz mono
+ * خروجی: مسیر WAV تبدیل‌شده در پوشه work
+ */
+function convertToWav(inputPath, onProgress) {
+  return new Promise((resolve, reject) => {
+    const ff = ffmpegPath();
+    if (!fs.existsSync(ff)) { reject(new Error('ffmpeg پیدا نشد')); return; }
+    ensureDirs();
+    const outWav = path.join(paths.work(), 'converted.wav');
+    try { fs.unlinkSync(outWav); } catch (e) {}
+
+    if (onProgress) onProgress({ phase: 'تبدیل صدا به WAV با ffmpeg...', fraction: 0 });
+    const args = ['-y', '-i', inputPath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outWav];
+    const child = spawn(ff, args, { windowsHide: true });
+    let tail = '';
+    child.stderr.on('data', (d) => { tail = (tail + d.toString()).slice(-1500); });
+    child.on('error', (err) => reject(new Error('اجرای ffmpeg ناموفق: ' + err.message)));
+    child.on('close', (code) => {
+      if (code !== 0 || !fs.existsSync(outWav)) {
+        reject(new Error('تبدیل صدا ناموفق (کد ' + code + '):\n' + tail.slice(-400)));
+        return;
+      }
+      resolve(outWav);
+    });
+  });
+}
+
 module.exports = {
   MODELS, DEFAULT_MODEL, WHISPER_CLI,
   paths, modelPath, modelFileName, modelInstalled, findInstalledModel,
-  downloadModel, transcribe
+  downloadModel, transcribe,
+  ffmpegPath, ffmpegInstalled, ensureFfmpeg, convertToWav
 };

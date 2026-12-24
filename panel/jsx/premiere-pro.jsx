@@ -68,20 +68,42 @@ $.exportActiveSequenceAudio = function (panelDirA, panelDirB) {
     return encodeURI("NULL|PRESET_MISSING|" + tried.join(";"));
   }
 
-  try {
-    var range = app.encoder.ENCODE_ENTIRE_SEQUENCE;
-    if (range === undefined) {
-      range = app.encoder.ENCODE_WORKAREA;
-    }
-    seq.exportAsMediaDirect(outputPath, presetFile.fsName, range);
-    var outFile = new File(outputPath);
-    if (outFile.exists && outFile.length > 1000) {
-      return encodeURI("OK|" + outputPath);
-    }
-    return encodeURI("NULL|EMPTY_EXPORT|" + outputPath);
-  } catch (e) {
-    return encodeURI("NULL|EXPORT_ERROR|" + e.toString());
+  // ---------- خروجی با چند حالت مختلف بازه (نسخه‌های مختلف پریمیر متفاوت‌اند) ----------
+  // نکته مهم: نام ثابت درست ENCODE_ENTIRE است (نه ENCODE_ENTIRE_SEQUENCE!)
+  var ranges = [];
+  var rangeNames = [];
+  function addRange(name, val) {
+    if (val === undefined || val === null) return;
+    for (var r = 0; r < ranges.length; r++) { if (ranges[r] === val) return; }
+    ranges.push(val); rangeNames.push(name + "=" + val);
   }
+  try { addRange("ENTIRE", app.encoder.ENCODE_ENTIRE); } catch (e) {}
+  try { addRange("IN_TO_OUT", app.encoder.ENCODE_IN_TO_OUT); } catch (e) {}
+  try { addRange("WORKAREA", app.encoder.ENCODE_WORKAREA); } catch (e) {}
+  // مقادیر عددی خام — بعضی نسخه‌ها ثابت‌ها را ندارند
+  addRange("num0", 0); addRange("num1", 1); addRange("num2", 2);
+
+  var outFile = new File(outputPath);
+  var attempts = [];
+  for (var a = 0; a < ranges.length; a++) {
+    try {
+      // پاک‌کردن خروجی قبلی تا فایل کهنه حساب نشود
+      if (outFile.exists) { try { outFile.remove(); } catch (e2) {} }
+      seq.exportAsMediaDirect(outputPath, presetFile.fsName, ranges[a]);
+      // گاهی نوشتن فایل چند صد میلی‌ثانیه طول می‌کشد — صبر کوتاه
+      for (var w = 0; w < 10; w++) {
+        if (outFile.exists && outFile.length > 1000) { break; }
+        $.sleep(300);
+      }
+      if (outFile.exists && outFile.length > 1000) {
+        return encodeURI("OK|" + outputPath);
+      }
+      attempts.push(rangeNames[a] + ":" + (outFile.exists ? ("size" + outFile.length) : "nofile"));
+    } catch (e) {
+      attempts.push(rangeNames[a] + ":ERR " + e.toString());
+    }
+  }
+  return encodeURI("NULL|EMPTY_EXPORT|" + attempts.join(" ; "));
 };
 
 // ---------- روش جایگزین: فایل منبع اولین کلیپ ----------

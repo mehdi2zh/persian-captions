@@ -11,7 +11,7 @@
  *    فرستاده می‌شود و هر نتیجه decode می‌شود.
  */
 
-var PANEL_VERSION = "2.0.1";
+var PANEL_VERSION = "2.0.2";
 
 // ---------- بارگذاری مقاوم ماژول‌ها ----------
 // در CEP، require نسبی ممکن است از مسیر index.html حل شود نه پوشه js/
@@ -254,10 +254,18 @@ async function runTranscribe() {
       audioPath = lines[1];
       offset = parseFloat(lines[2]) - parseFloat(lines[3]);
       log("فایل منبع: " + audioPath + " (آفست: " + offset.toFixed(2) + "s)");
-      if (!/\.(wav)$/i.test(audioPath)) {
-        throw new Error("فایل منبع WAV نیست و خروجی سکانس هم ناموفق بود. " +
-          "کد خطا: " + exportResult + " — این کد را برای پشتیبانی بفرست.");
-      }
+    }
+
+    // --- گام ۱.۵: اگر ورودی WAV/MP3/FLAC نیست (مثل MP4)، با ffmpeg تبدیل کن ---
+    // whisper-cli فقط WAV/MP3/FLAC می‌خواند — بقیه فرمت‌ها با ffmpeg تبدیل می‌شوند
+    if (!/\.(wav|mp3|flac)$/i.test(audioPath)) {
+      log("فرمت ورودی (" + audioPath.split(".").pop() + ") نیاز به تبدیل دارد — استفاده از ffmpeg");
+      await engine.ensureFfmpeg(function (p) {
+        setProgress(8 + (p.fraction || 0) * 10, p.phase);
+      });
+      log("ffmpeg آماده است — در حال تبدیل صدا به WAV...");
+      audioPath = await engine.convertToWav(audioPath, function (p) { setProgress(18, p.phase); });
+      log("تبدیل شد ✅: " + audioPath);
     }
 
     // --- گام ۲: دانلود مدل در صورت نیاز (یک‌بار) ---
