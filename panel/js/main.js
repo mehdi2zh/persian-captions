@@ -1,5 +1,5 @@
 /**
- * منطق اصلی پنل «زیرنویس فارسی» — نسخه ۲ (معماری whisper.cpp مثل Raunen)
+ * منطق اصلی پنل «زیرنویس فارسی» — نسخه ۲.۰.۱ (معماری whisper.cpp مثل Raunen)
  *
  * جریان کار:
  *   1. استخراج WAV از میکس سکانس (ExtendScript + پریست همراه)
@@ -11,20 +11,87 @@
  *    فرستاده می‌شود و هر نتیجه decode می‌شود.
  */
 
-const csInterface = new CSInterface();
-const engine = require('./whisper-engine.js');
-const PersianText = require('./persian-text.js');
+var PANEL_VERSION = "2.0.1";
 
-// ---------- ابزارهای کمکی ----------
+// ---------- بارگذاری مقاوم ماژول‌ها ----------
+// در CEP، require نسبی ممکن است از مسیر index.html حل شود نه پوشه js/
+// برای همین چند مسیر را امتحان می‌کنیم (نسخه‌های مختلف CEP رفتار متفاوت دارند)
 
 function log(message) {
-  const el = document.getElementById("log");
+  var el = document.getElementById("log");
   el.textContent += "\n" + message;
   el.scrollTop = el.scrollHeight;
 }
 
+function setBadge(text, ok) {
+  var badge = document.getElementById("engine-status");
+  badge.textContent = text;
+  badge.className = ok ? "badge badge-on" : "badge badge-off";
+}
+
+function normalizeDir(d) {
+  if (!d) return "";
+  d = decodeURI(d);
+  if (/^file:\/\/\//i.test(d)) { d = d.replace(/^file:\/\/\//i, ""); }
+  if (/^\/([A-Za-z]:)/.test(d)) { d = d.substring(1); }
+  return d.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function loadModule(relPath) {
+  var candidates = [];
+  var cs = new CSInterface();
+  try { candidates.push(normalizeDir(cs.getSystemPath("extension")) + "/" + relPath); } catch (e) {}
+  try {
+    // مسیر خود صفحه: file:///C:/.../panel/index.html → پوشه panel
+    var p = decodeURI(window.location.pathname || "");
+    if (/^\/([A-Za-z]:)/.test(p)) { p = p.substring(1); }
+    var dir = p.replace(/[^\/]*$/, "");
+    candidates.push(dir + relPath);
+  } catch (e) {}
+  candidates.push("./" + relPath); // تلاش ناامیدانه آخر
+
+  var lastErr = null;
+  for (var i = 0; i < candidates.length; i++) {
+    try {
+      var m = require(candidates[i]);
+      log("ماژول لود شد ✅ " + relPath + " ← " + candidates[i]);
+      return m;
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error("لود ماژول " + relPath + " ناموفق:\n" +
+    candidates.join("\n") + "\n" + (lastErr ? lastErr.message : ""));
+}
+
+// ---------- راه‌اندازی با نمایش خطا (هیچ خطایی بی‌صدا نمی‌ماند) ----------
+
+var engine = null;
+var PersianText = null;
+var csInterface = null;
+
+try {
+  csInterface = new CSInterface();
+  engine = loadModule("js/whisper-engine.js");
+  PersianText = loadModule("js/persian-text.js");
+  init();
+} catch (e) {
+  setBadge("موتور: خطا ❌", false);
+  log("خطای راه‌اندازی پنل: " + (e && e.message ? e.message : e));
+  log("— اگر این خطا را دیدی، متن همین پنجره را برای دستیار بفرست —");
+}
+
+function init() {
+  document.getElementById("panel-version").textContent = "v" + PANEL_VERSION;
+  log("پنل «زیرنویس فارسی» نسخه " + PANEL_VERSION + " — موتور whisper.cpp");
+  log("پوشه پنل: " + normalizeDir(csInterface.getSystemPath("extension")));
+  checkEngine();
+  refreshSequenceInfo();
+  bindButtons();
+}
+
+// ---------- ابزارهای کمکی ----------
+
 function setProgress(percent, text) {
-  const box = document.getElementById("progress");
+  var box = document.getElementById("progress");
   box.classList.remove("hidden");
   document.getElementById("progress-fill").style.width = Math.max(0, Math.min(100, percent)) + "%";
   if (text) document.getElementById("progress-text").textContent = text;
@@ -41,8 +108,8 @@ function toAsciiLiteral(str) {
 }
 
 function evalJSX(script) {
-  return new Promise((resolve, reject) => {
-    csInterface.evalScript(script, (result) => {
+  return new Promise(function (resolve, reject) {
+    csInterface.evalScript(script, function (result) {
       if (result === "EvalScript error.") {
         reject(new Error("خطا در اجرای ExtendScript"));
       } else {
@@ -57,23 +124,25 @@ function evalJSX(script) {
  * تبدیل کلمات به SRT — گروه‌بندی به کپشن‌های خوانا
  */
 function buildSRT(words, maxChars) {
-  const cues = [];
-  let current = [];
-  let currentLen = 0;
+  var cues = [];
+  var current = [];
+  var currentLen = 0;
 
   function flush() {
     if (current.length === 0) return;
-    const start = current[0].start;
-    const end = current[current.length - 1].end;
-    const text = current.map((w) => w.text).join(" ");
-    cues.push({ start, end, text });
+    cues.push({
+      start: current[0].start,
+      end: current[current.length - 1].end,
+      text: current.map(function (w) { return w.text; }).join(" ")
+    });
     current = [];
     currentLen = 0;
   }
 
-  for (const word of words) {
-    const wlen = word.text.length + 1;
-    const gap = current.length > 0 ? word.start - current[current.length - 1].end : 0;
+  for (var i = 0; i < words.length; i++) {
+    var word = words[i];
+    var wlen = word.text.length + 1;
+    var gap = current.length > 0 ? word.start - current[current.length - 1].end : 0;
     if (currentLen + wlen > maxChars || gap > 0.8) {
       flush();
     }
@@ -83,88 +152,90 @@ function buildSRT(words, maxChars) {
   flush();
 
   return cues
-    .map((cue, i) => `${i + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.text}\n`)
+    .map(function (cue, i) { return (i + 1) + "\n" + srtTime(cue.start) + " --> " + srtTime(cue.end) + "\n" + cue.text + "\n"; })
     .join("\n");
 }
 
 function srtTime(seconds) {
-  const ms = Math.floor((seconds % 1) * 1000);
-  const s = Math.floor(seconds) % 60;
-  const m = Math.floor(seconds / 60) % 60;
-  const h = Math.floor(seconds / 3600);
-  const pad = (n, l = 2) => String(n).padStart(l, "0");
-  return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms, 3)}`;
+  var ms = Math.floor((seconds % 1) * 1000);
+  var s = Math.floor(seconds) % 60;
+  var m = Math.floor(seconds / 60) % 60;
+  var h = Math.floor(seconds / 3600);
+  function pad(n, l) { return String(n).padStart(l || 2, "0"); }
+  return pad(h) + ":" + pad(m) + ":" + pad(s) + "," + pad(ms, 3);
 }
 
 // ---------- وضعیت موتور محلی ----------
 
 function checkEngine() {
-  const badge = document.getElementById("engine-status");
-  const fs = require('fs');
+  var fs = require("fs");
   try {
+    log("بررسی موتور: " + engine.WHISPER_CLI);
     if (!fs.existsSync(engine.WHISPER_CLI)) {
-      badge.textContent = "موتور: نصب نیست ❌";
-      badge.className = "badge badge-off";
+      setBadge("موتور: نصب نیست ❌", false);
       log("باینری whisper-cli پیدا نشد — update.bat را اجرا کن");
       return false;
     }
-    const model = engine.findInstalledModel();
+    log("باینری whisper-cli پیدا شد ✅");
+    log("پوشه مدل‌ها: " + engine.paths.models());
+    var model = engine.findInstalledModel();
     if (!model) {
-      badge.textContent = "موتور: مدل نصب نیست ⬇️";
-      badge.className = "badge badge-off";
+      setBadge("موتور: مدل نصب نیست ⬇️", false);
       log("موتور آماده است ولی مدل دانلود نشده — هنگام ترنسکریپت خودکار دانلود می‌شود");
       return true;
     }
-    badge.textContent = "موتور: آماده ✅";
-    badge.className = "badge badge-on";
+    setBadge("موتور: آماده ✅", true);
     log("موتور محلی آماده است (مدل: " + model + ") — کاملاً آفلاین");
     return true;
   } catch (e) {
-    badge.textContent = "موتور: خطا ❌";
-    badge.className = "badge badge-off";
+    setBadge("موتور: خطا ❌", false);
+    log("خطا در بررسی موتور: " + e.message);
     return false;
   }
 }
 
 // ---------- اطلاعات سکانس ----------
 
-async function refreshSequenceInfo() {
-  try {
-    const name = await evalJSX("$.getActiveSequenceName()");
+function refreshSequenceInfo() {
+  return evalJSX("$.getActiveSequenceName()").then(function (name) {
     document.getElementById("sequence-name").textContent = name || "—";
     log("اتصال به پریمیر برقرار ✅ — سکانس فعال: " + name);
-  } catch (e) {
+  }).catch(function (e) {
     document.getElementById("sequence-name").textContent = "خطا در اتصال";
     log("خطا در اتصال به پریمیر: " + e.message);
-  }
+  });
 }
 
-document.getElementById("btn-refresh").addEventListener("click", function () {
-  refreshSequenceInfo();
-  checkEngine();
-});
+function bindButtons() {
+  document.getElementById("btn-refresh").addEventListener("click", function () {
+    refreshSequenceInfo();
+    checkEngine();
+  });
+
+  document.getElementById("btn-transcribe").addEventListener("click", runTranscribe);
+}
 
 // ---------- دکمه اصلی ----------
 
-document.getElementById("btn-transcribe").addEventListener("click", async () => {
-  const language = document.getElementById("language").value;
-  const maxChars = parseInt(document.getElementById("max-chars").value, 10) || 42;
-  const shaped = document.getElementById("shaped-srt").checked;
+async function runTranscribe() {
+  var language = document.getElementById("language").value;
+  var maxChars = parseInt(document.getElementById("max-chars").value, 10) || 42;
+  var shaped = document.getElementById("shaped-srt").checked;
 
-  const btn = document.getElementById("btn-transcribe");
+  var btn = document.getElementById("btn-transcribe");
   btn.disabled = true;
 
   try {
     // --- گام ۱: استخراج WAV از میکس سکانس ---
     setProgress(5, "در حال استخراج صدا از سکانس...");
-    let audioPath = null;
-    let offset = 0;
+    var audioPath = null;
+    var offset = 0;
 
-    let panelDirA = "";
+    var panelDirA = "";
     try { panelDirA = csInterface.getSystemPath("extension") || ""; } catch (e) {}
-    let panelDirB = window.location ? decodeURI(window.location.pathname || "").replace(/^\//, "") : "";
+    var panelDirB = window.location ? decodeURI(window.location.pathname || "").replace(/^\//, "") : "";
 
-    const exportResult = await evalJSX("$.exportActiveSequenceAudio(" +
+    var exportResult = await evalJSX("$.exportActiveSequenceAudio(" +
       toAsciiLiteral(panelDirA) + "," + toAsciiLiteral(panelDirB) + ")");
 
     if (exportResult.indexOf("OK|") === 0) {
@@ -175,8 +246,8 @@ document.getElementById("btn-transcribe").addEventListener("click", async () => 
       // جایگزین: فایل منبع اولین کلیپ (فقط اگر WAV باشد — whisper-cli فقط WAV می‌خواند)
       log("خروجی سکانس ممکن نشد (" + exportResult + ")");
       log("روش جایگزین: فایل منبع اولین کلیپ");
-      const srcInfo = await evalJSX("$.getSequenceAudioSource()");
-      const lines = srcInfo.split("\n");
+      var srcInfo = await evalJSX("$.getSequenceAudioSource()");
+      var lines = srcInfo.split("\n");
       if (lines[0] !== "OK") {
         throw new Error("دسترسی به صدا ناموفق: " + (lines[1] || srcInfo));
       }
@@ -190,36 +261,37 @@ document.getElementById("btn-transcribe").addEventListener("click", async () => 
     }
 
     // --- گام ۲: دانلود مدل در صورت نیاز (یک‌بار) ---
-    let modelId = engine.findInstalledModel();
+    var modelId = engine.findInstalledModel();
     if (!modelId) {
       modelId = engine.DEFAULT_MODEL;
       log("مدل نصب نیست — دانلود یک‌باره: " + engine.modelFileName(modelId) + " (~" +
-        (engine.MODELS.find(m => m.id === modelId) || {}).mb + "MB)");
+        (engine.MODELS.find(function (m) { return m.id === modelId; }) || {}).mb + "MB)");
       log("این دانلود فقط یک‌بار انجام می‌شود و برای همیشه می‌ماند...");
-      await engine.downloadModel(modelId, (p) => {
-        const pct = p.fraction ? Math.round(p.fraction * 100) : 0;
+      await engine.downloadModel(modelId, function (p) {
+        var pct = p.fraction ? Math.round(p.fraction * 100) : 0;
         setProgress(5 + p.fraction * 30, "دانلود مدل از " + p.source + " — " + pct + "%");
       });
       log("مدل دانلود شد ✅");
+      checkEngine();
     }
 
     // --- گام ۳: ترنسکریپشن ---
     setProgress(40, "در حال تبدیل گفتار به متن...");
-    const result = await engine.transcribe(audioPath, {
+    var result = await engine.transcribe(audioPath, {
       model: modelId,
       language: language,
-      onProgress: (p) => setProgress(40 + p.fraction * 40, p.phase + " " + Math.round(p.fraction * 100) + "%")
+      onProgress: function (p) { setProgress(40 + p.fraction * 40, p.phase + " " + Math.round(p.fraction * 100) + "%"); }
     });
-    let words = result.words;
+    var words = result.words;
     if (!words || words.length === 0) {
       throw new Error("متنی تشخیص داده نشد");
     }
-    words = words.map((w) => ({ text: w.text, start: w.start + offset, end: w.end + offset }));
+    words = words.map(function (w) { return { text: w.text, start: w.start + offset, end: w.end + offset }; });
     log("تعداد کلمات: " + words.length + " (زبان تشخیص‌داده: " + result.language + ")");
 
     // --- گام ۴: ساخت SRT + شکل‌دهی فارسی ---
     setProgress(85, "در حال ساخت زیرنویس...");
-    let srt = buildSRT(words, maxChars);
+    var srt = buildSRT(words, maxChars);
     if (shaped && language === "fa") {
       srt = PersianText.shapeSRTForPremiere(srt);
       log("شکل‌دهی حروف فارسی اعمال شد ✅");
@@ -227,7 +299,7 @@ document.getElementById("btn-transcribe").addEventListener("click", async () => 
 
     // --- گام ۵: کپشن ترک روی تایم‌لاین ---
     setProgress(92, "در حال گذاشتن زیرنویس روی تایم‌لاین...");
-    const resultMsg = await evalJSX("$.importSRT(" + toAsciiLiteral(srt) + ")");
+    var resultMsg = await evalJSX("$.importSRT(" + toAsciiLiteral(srt) + ")");
     log("نتیجه: " + resultMsg);
     if (resultMsg.indexOf("ERROR") === 0) {
       throw new Error(resultMsg);
@@ -241,10 +313,4 @@ document.getElementById("btn-transcribe").addEventListener("click", async () => 
   } finally {
     btn.disabled = false;
   }
-});
-
-// ---------- راه‌اندازی ----------
-
-checkEngine();
-refreshSequenceInfo();
-log("پنل «زیرنویس فارسی» آماده است (نسخه ۲ — موتور whisper.cpp).");
+}

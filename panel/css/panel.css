@@ -103,3 +103,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 .hidden { display: none; }
+
+.version-badge {
+  font-size: 10px;
+  opacity: 0.7;
+  font-weight: normal;
+  vertical-align: middle;
+  direction: ltr;
+  display: inline-block;
+}
